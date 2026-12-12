@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,6 +31,7 @@ const (
 	signalRPCTimeout        = 30 * time.Second
 	signalTypingInterval    = 8 * time.Second
 	signalTypingTimeout     = 5 * time.Minute
+	signalAttachmentTimeout = 60 * time.Second
 	signalDefaultCLIURL     = "http://localhost:8080"
 )
 
@@ -438,6 +440,9 @@ func (c *SignalChannel) handleEvent(event signalEvent) {
 	mediaPaths := []string{}
 
 	for _, att := range dm.Attachments {
+		if c.ctx.Err() != nil {
+			return
+		}
 		localPath := c.downloadAttachment(att)
 		if localPath == "" {
 			continue
@@ -575,9 +580,52 @@ func (c *SignalChannel) downloadAttachment(att signalAttachment) string {
 		filename = "attachment" + extensionFromMIME(att.ContentType)
 	}
 
-	return utils.DownloadFile(url, filename, utils.DownloadOptions{
-		LoggerPrefix: "signal",
-	})
+	return c.downloadFile(url, filename)
+}
+
+// downloadFile fetches an attachment from signal-cli. Unlike utils.DownloadFile it is
+// bound to the channel context, so Stop cancels a stalled download instead of leaving
+// the SSE reader blocked until the timeout.
+func (c *SignalChannel) downloadFile(url, filename string) string {
+	ctx, cancel := context.WithTimeout(c.ctx, signalAttachmentTimeout)
+	defer cancel()
+
+	logFail := func(msg string, err error) string {
+		logger.WarnCF("signal", msg, map[string]any{"url": url, "error": err.Error()})
+		return ""
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return logFail("Failed to create attachment request", err)
+	}
+	resp, err := c.sseClient.Do(req) // no client timeout; ctx bounds it
+	if err != nil {
+		return logFail("Failed to download attachment", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return logFail("Attachment download failed", fmt.Errorf("status %d", resp.StatusCode))
+	}
+
+	dir := media.TempDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return logFail("Failed to create media directory", err)
+	}
+	out, err := os.CreateTemp(dir, "*_"+utils.SanitizeFilename(filename))
+	if err != nil {
+		return logFail("Failed to create attachment file", err)
+	}
+	if _, err := io.Copy(out, resp.Body); err != nil {
+		out.Close()
+		os.Remove(out.Name())
+		return logFail("Failed to write attachment", err)
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(out.Name())
+		return logFail("Failed to write attachment", err)
+	}
+	return out.Name()
 }
 
 func extensionFromMIME(mime string) string {
