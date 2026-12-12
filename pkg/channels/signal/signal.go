@@ -359,9 +359,13 @@ func (c *SignalChannel) handleEvent(event signalEvent) {
 
 	dm := envelope.DataMessage
 
+	// Senders who hide their number arrive with only their service ID (UUID).
 	senderPhone := envelope.SourceNumber
 	if senderPhone == "" {
 		senderPhone = envelope.Source
+	}
+	if senderPhone == "" {
+		senderPhone = envelope.SourceUUID
 	}
 	if senderPhone == "" {
 		return
@@ -725,11 +729,14 @@ func (c *SignalChannel) sendTyping(chatID string) {
 	}
 }
 
-// isGroupChat determines if a chatID is a Signal group (base64-encoded) or a phone number.
-// This is safe because chatID is always set by handleEvent: either the sender's E.164 phone
-// number (starts with "+") for DMs, or the base64-encoded GroupInfo.GroupID for groups.
+// serviceIDRe matches a Signal service ID (ACI UUID), optionally with a PNI: prefix.
+var serviceIDRe = regexp.MustCompile(`^(?i:PNI:)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// isGroupChat reports whether chatID is a Signal group. handleEvent sets chatID to the
+// base64 GroupInfo.GroupID for groups, and for DMs to the sender's E.164 number or, when
+// the sender hides their number, their service ID (UUID).
 func isGroupChat(chatID string) bool {
-	return chatID != "" && !strings.HasPrefix(chatID, "+")
+	return chatID != "" && !strings.HasPrefix(chatID, "+") && !serviceIDRe.MatchString(chatID)
 }
 
 // parseMessageID extracts timestamp and sender phone from the encoded messageID

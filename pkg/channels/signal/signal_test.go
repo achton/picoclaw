@@ -352,6 +352,26 @@ func TestIsGroupChat(t *testing.T) {
 			chatID: "",
 			want:   false,
 		},
+		{
+			name:   "hidden-number sender UUID is not group",
+			chatID: "4424b205-51af-46d5-920c-4aeb2edf33cc",
+			want:   false,
+		},
+		{
+			name:   "uppercase UUID is not group",
+			chatID: "4424B205-51AF-46D5-920C-4AEB2EDF33CC",
+			want:   false,
+		},
+		{
+			name:   "PNI service ID is not group",
+			chatID: "PNI:4424b205-51af-46d5-920c-4aeb2edf33cc",
+			want:   false,
+		},
+		{
+			name:   "real 44-char group ID is group",
+			chatID: "kNUk49lwFAbcp2+vt4cLEd8f4CU0C3dJA6nWslJYjmc=",
+			want:   true,
+		},
 	}
 
 	for _, tt := range tests {
